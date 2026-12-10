@@ -19,6 +19,7 @@ from backend.history_manager import HistoryManager
 from backend.model_loader import ModelLoader
 from backend.context_builder import ContextBuilder
 from backend.llm_service import LLMService
+from backend.decision_engine import DecisionEngine
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 
@@ -47,11 +48,14 @@ history_manager: HistoryManager
 model_loader: ModelLoader
 context_builder: ContextBuilder
 llm_service: LLMService
+decision_engine: DecisionEngine
+current_simulation_scenario: Optional[str] = None
+current_system_mode: str = "demo" # Default to demo so the dashboard works out-of-the-box without Wi-Fi
 
 @app.on_event("startup")
 async def startup_event():
     """Initializes the backend components safely without triggering live hardware."""
-    global kb_loader, history_manager, model_loader, context_builder, llm_service
+    global kb_loader, history_manager, model_loader, context_builder, llm_service, decision_engine
     logging.info("Starting Adaptive Hydroponic Intelligence Platform...")
     
     try:
@@ -64,6 +68,7 @@ async def startup_event():
         model_loader = ModelLoader()
         context_builder = ContextBuilder(kb_loader=kb_loader, history_manager=history_manager)
         llm_service = LLMService()
+        decision_engine = DecisionEngine(reservoir_volume_liters=50.0)
         
         logging.info("All intelligence components initialized successfully.")
     except Exception as e:
@@ -127,11 +132,38 @@ def get_system_info():
         "plant_count": 49,
         "modules": {
             "health": "ConvNeXt-Tiny",
-            "growth": "ConvNeXt-Tiny",
+            "growth": "ExG Morphometric Phenotyping",
             "nutrient": "XGBoost",
+            "decision_engine": "AM-HSDA v1.0",
             "llm": "Gemini"
         }
     }
+
+@app.get("/api/system/simulate")
+def get_simulation_status():
+    """Returns available and active simulation scenarios."""
+    return {
+        "active_scenario": current_simulation_scenario or "nominal",
+        "available_scenarios": [
+            {"id": "nominal", "name": "Normal Nominal State", "case": "Case 5: Stage-Optimal Normal"},
+            {"id": "heat_stress", "name": "Heat & VPD Thermal Spike", "case": "Case 1: Misting & EC -15%"},
+            {"id": "ph_drift", "name": "pH Alkaline Drift (7.3)", "case": "Case 3A: Acid Titration Dosing"},
+            {"id": "nutrient_deficit", "name": "Nutrient Depletion (0.65 EC)", "case": "Case 3B: Twin-Stock Dosing"},
+            {"id": "pathogen_outbreak", "name": "Foliar Disease (Downy Mildew)", "case": "Case 4: Quarantine & Bio-Fungicide"},
+            {"id": "hypoxia", "name": "Root Hypoxia (Water 30.5°C)", "case": "Case 2: 100% Aeration Boost"}
+        ]
+    }
+
+@app.post("/api/system/simulate")
+def set_simulation_scenario(payload: Dict[str, Any] = Body(...)):
+    """Sets or clears active demonstration scenario."""
+    scenario = payload.get("scenario", "nominal")
+    valid = ["nominal", "heat_stress", "ph_drift", "nutrient_deficit", "pathogen_outbreak", "hypoxia"]
+    if scenario not in valid:
+        raise HTTPException(status_code=400, detail=f"Invalid scenario. Choose from {valid}")
+    
+    current_simulation_scenario = None if scenario == "nominal" else scenario
+    return {"status": "OK", "active_scenario": current_simulation_scenario or "nominal"}
 
 @app.get("/api/plants")
 def get_plants():
@@ -142,8 +174,29 @@ def get_plants():
         "plants": [f"C01_P{i:02d}" for i in range(1, 50)]
     }
 
+@app.get("/api/system/mode")
+def get_system_mode():
+    """Returns the current operating telemetry mode: 'demo' or 'live'."""
+    return {
+        "mode": current_system_mode,
+        "available_modes": [
+            {"id": "demo", "name": "Offline Demo Mode (Dataset Archive)", "description": "Runs models on local 42-plant images & calibrated sensor telemetry without requiring active Wi-Fi."},
+            {"id": "live", "name": "Live Hardware Telemetry Mode", "description": "Attempts real-time RTSP camera streaming and live IoT sensor logger API."}
+        ]
+    }
+
+@app.post("/api/system/mode")
+def set_system_mode(payload: Dict[str, Any] = Body(...)):
+    """Switches system telemetry mode between 'demo' and 'live'."""
+    global current_system_mode
+    mode = payload.get("mode", "demo").lower()
+    if mode not in ["demo", "live"]:
+        raise HTTPException(status_code=400, detail="Invalid mode. Choose 'demo' or 'live'.")
+    current_system_mode = mode
+    return {"status": "OK", "mode": current_system_mode}
+
 @app.get("/api/plants/{plant_id}/state")
-def get_plant_state(plant_id: str):
+def get_plant_state(plant_id: str, mode: Optional[str] = Query(None), randomize: bool = Query(False)):
     """
     Performs CURRENT hardware inference (camera + sensors) and model predictions.
     Does NOT auto-record to history on simply fetching state.
@@ -152,9 +205,35 @@ def get_plant_state(plant_id: str):
         raise HTTPException(status_code=404, detail="Invalid plant ID format or out of bounds.")
 
     try:
-        # Live Inference Execution
-        inference_result = model_loader.run_plant_inference(plant_id)
+        # Inference Execution (Live or Demo Mode)
+        active_mode = mode or current_system_mode
+        inference_result = model_loader.run_plant_inference(
+            plant_id=plant_id,
+            mode=active_mode,
+            scenario=current_simulation_scenario,
+            randomize=randomize
+        )
         
+        sensors = dict(inference_result.get("sensors") or {})
+        predictions = dict(inference_result.get("predictions") or {})
+        
+        # Apply Simulation Scenarios if active
+        if current_simulation_scenario == "heat_stress":
+            sensors.update({"temperature": 39.5, "humidity": 38.0, "ph": 6.1, "ec": 1.15})
+        elif current_simulation_scenario == "ph_drift":
+            sensors.update({"ph": 7.3, "ec": 1.25, "temperature": 26.0, "humidity": 65.0})
+            predictions["nutrient"] = {"status": "OK", "label": "PH_HIGH", "confidence": 0.96}
+        elif current_simulation_scenario == "nutrient_deficit":
+            sensors.update({"ph": 6.0, "ec": 0.65, "temperature": 25.0, "humidity": 60.0})
+            predictions["nutrient"] = {"status": "OK", "label": "NUTRIENT_DEFICIENT", "confidence": 0.94}
+        elif current_simulation_scenario == "pathogen_outbreak":
+            predictions["health"] = {"status": "OK", "label": "Downy Mildew", "confidence": 0.88}
+        elif current_simulation_scenario == "hypoxia":
+            sensors.update({"temperature": 34.0, "water_temperature": 30.5})
+
+        # Run AM-HSDA Algorithmic Decision Execution
+        decision = decision_engine.evaluate_state(sensors=sensors, predictions=predictions, plant_id=plant_id)
+
         # Latest History
         latest_history = history_manager.get_latest_state(plant_id)
         
@@ -167,13 +246,16 @@ def get_plant_state(plant_id: str):
                 "timestamp": inference_result.get("timestamp"),
                 "image_status": inference_result.get("image_status"),
                 "image_url": inference_result.get("image_url"),
-                "sensors": inference_result.get("sensors")
+                "sensors": sensors
             },
-            "predictions": inference_result.get("predictions", {}),
+            "predictions": predictions,
+            "decision": decision,
+            "mode": active_mode,
+            "simulation_scenario": current_simulation_scenario,
             "history": {
                 "latest": latest_history
             },
-            "overall_status": inference_result.get("overall_status", "ERROR")
+            "overall_status": inference_result.get("overall_status", "OK")
         }
     except Exception as e:
         logging.error(f"State retrieval failed for {plant_id}: {e}")
@@ -261,13 +343,18 @@ def chat_interaction(req: ChatRequest):
                 inference_result = model_loader.run_plant_inference(plant_id)
                 sensor_state = inference_result.get("sensors")
                 model_predictions = inference_result.get("predictions")
-            
-            # 2. Build Multi-Domain Context 
+            # 2. Extract or Compute Algorithmic Decision
+            decision = req.current_state.get("decision") if req.current_state else None
+            if not decision and (sensor_state or model_predictions):
+                decision = decision_engine.evaluate_state(sensors=sensor_state, predictions=model_predictions, plant_id=plant_id)
+
+            # 3. Build Multi-Domain Context with AM-HSDA Algorithmic Guidance
             context = context_builder.build_chat_context(
                 plant_id=plant_id,
                 crop_id=crop_id,
                 sensor_state=sensor_state,
                 model_predictions=model_predictions,
+                decision=decision,
                 query=user_query
             )
         else:

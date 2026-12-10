@@ -98,3 +98,33 @@
 2026-09-08 19:09:42,780 - INFO - ============================================
 2026-09-08 19:09:44,165 - INFO - Watch Mode interrupted by user. Shutting down.
 2026-09-08 19:09:44,165 - INFO - Application shutdown.
+2026-10-27 14:59:40,114 - INFO - Application startup.
+2026-10-27 14:59:40,115 - INFO - Starting Data Manager iteration...
+2026-10-27 14:59:40,151 - INFO - Updated sensor master dataset: 1 total rows.
+2026-10-27 14:59:40,153 - INFO - Discovered 1 camera captures total.
+2026-10-27 14:59:40,153 - INFO - Processing new capture: S01_C01_20260915_111200
+2026-10-27 15:50:23,821 - INFO - Application startup.
+2026-10-27 15:50:23,821 - INFO - Starting Data Manager iteration...
+2026-10-27 15:50:23,878 - INFO - Updated sensor master dataset: 2 total rows.
+2026-10-27 15:50:23,881 - INFO - Discovered 2 camera captures total.
+2026-10-27 15:50:23,881 - INFO - Processing new capture: S01_C01_20260915_111200
+2026-10-27 15:52:54,871 - INFO - Application startup.
+2026-10-27 15:52:54,872 - INFO - Application shutdown.
+2026-10-27 15:53:05,993 - INFO - Application startup.
+2026-10-27 15:53:05,993 - INFO - Starting Data Manager iteration...
+2026-10-27 15:53:06,001 - INFO - Updated sensor master dataset: 2 total rows.
+2026-10-27 15:53:06,003 - INFO - Discovered 2 camera captures total.
+2026-10-27 15:53:06,003 - INFO - Processing new capture: S01_C01_20260915_111200
+2026-10-27 15:53:06,018 - INFO - Processing new capture: S01_C01_20261027_154801
+2026-10-27 15:53:06,029 - INFO - ============================================
+2026-10-27 15:53:06,029 - INFO - DATA MANAGER SUMMARY
+2026-10-27 15:53:06,029 - INFO - ============================================
+2026-10-27 15:53:06,029 - INFO - Sensor observations processed: 2
+2026-10-27 15:53:06,029 - INFO - Camera captures discovered: 2
+2026-10-27 15:53:06,030 - INFO - Camera captures processed: 2
+2026-10-27 15:53:06,030 - INFO - Plant images processed: 84
+2026-10-27 15:53:06,030 - INFO - Sensor matches: 42
+2026-10-27 15:53:06,030 - INFO - Sensor unmatched: 42
+2026-10-27 15:53:06,030 - INFO - Duplicate captures skipped: 0
+2026-10-27 15:53:06,030 - INFO - ============================================
+2026-10-27 15:53:06,030 - INFO - Application shutdown.

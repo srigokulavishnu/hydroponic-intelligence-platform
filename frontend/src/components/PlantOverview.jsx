@@ -1,17 +1,46 @@
 import React from "react";
 import { CameraOff, Image as ImageIcon } from "lucide-react";
 
-export const PlantOverview = ({ plantId, plantState, loading }) => {
+export const PlantOverview = ({ plantId, plantState, loading, systemMode = "demo" }) => {
   // If the backend doesn't provide an image URL, we show a clean unavailable state.
   const imageUrl = plantState?.current_observation?.image_url || null;
   const imageStatus = plantState?.current_observation?.image_status || "Unknown";
+  const activeMode = plantState?.mode || systemMode;
 
   return (
     <div className="card animate-fade-in">
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "1rem" }}>
         <div>
-          <h3>{plantId || "Select a plant"}</h3>
-          <p className="text-sm">Palak plant observation</p>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+            <h3 style={{ margin: 0 }}>{plantId || "Select a plant"}</h3>
+            {activeMode === "demo" && (
+              <span style={{ 
+                fontSize: "0.7rem", 
+                fontWeight: 600, 
+                padding: "2px 8px", 
+                borderRadius: "4px", 
+                background: "rgba(59, 130, 246, 0.15)", 
+                border: "1px solid rgba(59, 130, 246, 0.3)", 
+                color: "#60A5FA" 
+              }}>
+                Dataset Crop Archive (Channel C01)
+              </span>
+            )}
+            {activeMode === "live" && (
+              <span style={{ 
+                fontSize: "0.7rem", 
+                fontWeight: 600, 
+                padding: "2px 8px", 
+                borderRadius: "4px", 
+                background: "rgba(16, 185, 129, 0.15)", 
+                border: "1px solid rgba(16, 185, 129, 0.3)", 
+                color: "#34D399" 
+              }}>
+                Live RTSP Stream
+              </span>
+            )}
+          </div>
+          <p className="text-sm" style={{ marginTop: "0.25rem" }}>Palak plant observation & foliar inspection</p>
         </div>
         {plantState && (
           <div style={{ textAlign: "right" }}>

@@ -1,5 +1,15 @@
 import { useState, useEffect, useCallback } from "react";
-import { fetchSystemInfo, fetchPlantsList, fetchPlantState, fetchPlantHistory, fetchSystemHealth } from "../services/api";
+import { 
+  fetchSystemInfo, 
+  fetchPlantsList, 
+  fetchPlantState, 
+  fetchPlantHistory, 
+  fetchSystemHealth, 
+  setSimulationScenario, 
+  fetchSimulationStatus,
+  fetchSystemMode,
+  setSystemMode
+} from "../services/api";
 
 export const usePlantData = () => {
   const [systemInfo, setSystemInfo] = useState(null);
@@ -9,6 +19,8 @@ export const usePlantData = () => {
   
   const [plantState, setPlantState] = useState(null);
   const [plantHistory, setPlantHistory] = useState([]);
+  const [simulationScenario, setSimulationScenarioState] = useState("nominal");
+  const [systemMode, setSystemModeState] = useState("demo");
   
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -19,17 +31,25 @@ export const usePlantData = () => {
   useEffect(() => {
     const initialize = async () => {
       try {
-        const [info, health, plantsRes] = await Promise.all([
+        const [info, health, plantsRes, simRes, modeRes] = await Promise.all([
           fetchSystemInfo(),
           fetchSystemHealth(),
-          fetchPlantsList()
+          fetchPlantsList(),
+          fetchSimulationStatus().catch(() => ({ active_scenario: "nominal" })),
+          fetchSystemMode().catch(() => ({ mode: "demo" }))
         ]);
         
         setSystemInfo(info);
         setSystemHealth(health);
+        setSimulationScenarioState(simRes?.active_scenario || "nominal");
+        setSystemModeState(modeRes?.mode || "demo");
         
         if (plantsRes && plantsRes.plants && plantsRes.plants.length > 0) {
           setPlantsList(plantsRes.plants);
+          // Auto-select first plant (e.g. C01_P01) for instant demonstration readiness
+          if (!selectedPlantId) {
+            setSelectedPlantId(plantsRes.plants[0]);
+          }
         }
       } catch (err) {
         setError("Failed to initialize system. Please ensure the backend is running.");
@@ -41,17 +61,24 @@ export const usePlantData = () => {
   }, []);
 
   // Fetch Plant Data
-  const loadPlantData = useCallback(async (plantId) => {
+  const loadPlantData = useCallback(async (plantId, randomize = false, modeOverride = null) => {
     if (!plantId) return;
     setLoading(true);
     setError(null);
     try {
+      const activeMode = modeOverride || systemMode;
       const [stateRes, historyRes] = await Promise.all([
-        fetchPlantState(plantId),
+        fetchPlantState(plantId, activeMode, randomize),
         fetchPlantHistory(plantId)
       ]);
       setPlantState(stateRes);
       setPlantHistory(historyRes.history || []);
+      if (stateRes?.simulation_scenario) {
+        setSimulationScenarioState(stateRes.simulation_scenario);
+      }
+      if (stateRes?.mode) {
+        setSystemModeState(stateRes.mode);
+      }
     } catch (err) {
       setError(`Unable to load data for ${plantId}: ${err.message}`);
       setPlantState(null);
@@ -59,7 +86,7 @@ export const usePlantData = () => {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [systemMode]);
 
   // Trigger fetch on plant change
   useEffect(() => {
@@ -70,7 +97,38 @@ export const usePlantData = () => {
   }, [selectedPlantId, loadPlantData]);
 
   const refreshData = () => {
-    if (selectedPlantId) loadPlantData(selectedPlantId);
+    if (selectedPlantId) loadPlantData(selectedPlantId, false);
+  };
+
+  const randomizeTelemetry = () => {
+    if (selectedPlantId) loadPlantData(selectedPlantId, true);
+  };
+
+  const toggleMode = async (newMode) => {
+    try {
+      setLoading(true);
+      const res = await setSystemMode(newMode);
+      setSystemModeState(res.mode || newMode);
+      if (selectedPlantId) {
+        await loadPlantData(selectedPlantId, false, res.mode || newMode);
+      }
+    } catch (err) {
+      setError(`Failed to switch mode: ${err.message}`);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const changeScenario = async (scenario) => {
+    try {
+      const res = await setSimulationScenario(scenario);
+      setSimulationScenarioState(res.active_scenario || "nominal");
+      if (selectedPlantId) {
+        await loadPlantData(selectedPlantId);
+      }
+    } catch (err) {
+      setError(`Failed to set scenario: ${err.message}`);
+    }
   };
 
   return {
@@ -81,6 +139,11 @@ export const usePlantData = () => {
     setSelectedPlantId,
     plantState,
     plantHistory,
+    simulationScenario,
+    changeScenario,
+    systemMode,
+    toggleMode,
+    randomizeTelemetry,
     loading,
     error,
     refreshData,
@@ -88,3 +151,6 @@ export const usePlantData = () => {
     setChatMessages
   };
 };
+
+export default usePlantData;
+

@@ -42,11 +42,12 @@ class ContextBuilder:
         model_predictions: Optional[Dict[str, Any]] = None,
         query: Optional[str] = None,
         stage_id: Optional[str] = None,
-        history_limit: int = 10
+        history_limit: int = 10,
+        decision: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """
         Assembles all available evidence for a single plant into a structured context object.
-        Retrieves matching KB entries and history, handling missing fields safely.
+        Retrieves matching KB entries, history, and algorithmic decision recommendations.
         """
         context_notes = []
         
@@ -114,6 +115,14 @@ class ContextBuilder:
             elif "action" in content:
                 context_notes.append(f"KB Action: {content['action']}")
         
+        # Append algorithmic decision actions to context notes
+        if decision:
+            case_name = decision.get("primary_case", "CASE_5_NOMINAL")
+            urgency = decision.get("urgency", "NORMAL")
+            context_notes.append(f"AM-HSDA Decision: {case_name} (Urgency: {urgency})")
+            for inst in decision.get("botanical_instructions", []):
+                context_notes.append(f"Algorithmic Action: {inst}")
+
         # Assembly
         return {
             "plant": {
@@ -121,6 +130,7 @@ class ContextBuilder:
                 "crop_id": crop_id
             },
             "current_state": current_state,
+            "decision": decision,
             "history": history_summary,
             "knowledge": knowledge_res,
             "query": query if query else "",

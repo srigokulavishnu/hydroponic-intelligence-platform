@@ -1,9 +1,17 @@
 import React from "react";
 import { Search } from "lucide-react";
 
-export const PlantSelector = ({ plantsList, selectedPlantId, onSelect, loading, onRefresh }) => {
+export const PlantSelector = ({ 
+  plantsList, 
+  selectedPlantId, 
+  onSelect, 
+  loading, 
+  onRefresh, 
+  systemMode = "demo", 
+  onRandomize 
+}) => {
   return (
-    <div className="card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.5rem" }}>
+    <div className="card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.5rem", flexWrap: "wrap", gap: "0.75rem" }}>
       <div style={{ display: "flex", alignItems: "center", gap: "1rem" }}>
         <div style={{ position: "relative" }}>
           <Search size={16} className="text-muted" style={{ position: "absolute", left: "10px", top: "50%", transform: "translateY(-50%)" }} />
@@ -26,11 +34,30 @@ export const PlantSelector = ({ plantsList, selectedPlantId, onSelect, loading, 
         </span>
       </div>
 
-      {selectedPlantId && (
-        <button className="btn" onClick={onRefresh} disabled={loading}>
-          {loading ? "Refreshing..." : "Refresh State"}
-        </button>
-      )}
+      <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+        {systemMode === "demo" && selectedPlantId && (
+          <button 
+            className="btn" 
+            onClick={onRandomize} 
+            disabled={loading}
+            title="Randomize sensor telemetry to test AI predictions & AM-HSDA control logic"
+            style={{ 
+              background: "rgba(59, 130, 246, 0.15)", 
+              border: "1px solid rgba(59, 130, 246, 0.4)", 
+              color: "#60A5FA",
+              fontSize: "0.85rem"
+            }}
+          >
+            🎲 Randomize Telemetry
+          </button>
+        )}
+
+        {selectedPlantId && (
+          <button className="btn" onClick={onRefresh} disabled={loading} style={{ fontSize: "0.85rem" }}>
+            {loading ? "Refreshing..." : "Refresh State"}
+          </button>
+        )}
+      </div>
     </div>
   );
 };
