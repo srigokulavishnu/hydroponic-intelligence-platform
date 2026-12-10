@@ -29,8 +29,24 @@ export const fetchPlantsList = async () => {
   return handleResponse(res);
 };
 
-export const fetchPlantState = async (plantId) => {
-  const res = await fetch(`${API_BASE_URL}/api/plants/${plantId}/state`);
+export const fetchPlantState = async (plantId, mode = null, randomize = false) => {
+  let url = `${API_BASE_URL}/api/plants/${plantId}/state?randomize=${randomize}`;
+  if (mode) url += `&mode=${mode}`;
+  const res = await fetch(url);
+  return handleResponse(res);
+};
+
+export const fetchSystemMode = async () => {
+  const res = await fetch(`${API_BASE_URL}/api/system/mode`);
+  return handleResponse(res);
+};
+
+export const setSystemMode = async (mode) => {
+  const res = await fetch(`${API_BASE_URL}/api/system/mode`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ mode }),
+  });
   return handleResponse(res);
 };
 
@@ -44,6 +60,20 @@ export const sendChatMessage = async (plantId, message, currentState = null, cro
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ plant_id: plantId, message, crop_id: cropId, current_state: currentState }),
+  });
+  return handleResponse(res);
+};
+
+export const fetchSimulationStatus = async () => {
+  const res = await fetch(`${API_BASE_URL}/api/system/simulate`);
+  return handleResponse(res);
+};
+
+export const setSimulationScenario = async (scenario) => {
+  const res = await fetch(`${API_BASE_URL}/api/system/simulate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ scenario }),
   });
   return handleResponse(res);
 };

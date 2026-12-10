@@ -5,6 +5,7 @@ import { PlantSelector } from "./components/PlantSelector";
 import { PlantOverview } from "./components/PlantOverview";
 import { IntelligenceCards } from "./components/IntelligenceCards";
 import { SensorMetrics } from "./components/SensorMetrics";
+import { AlgorithmicActionCard } from "./components/AlgorithmicActionCard";
 import { PlantHistory } from "./components/PlantHistory";
 import { AssistantPanel } from "./components/AssistantPanel";
 import { SystemStatus } from "./components/SystemStatus";
@@ -18,6 +19,11 @@ function App() {
     setSelectedPlantId,
     plantState,
     plantHistory,
+    simulationScenario,
+    changeScenario,
+    systemMode,
+    toggleMode,
+    randomizeTelemetry,
     loading,
     error,
     refreshData,
@@ -38,11 +44,12 @@ function App() {
 
   return (
     <>
-      <div style={{ position: "absolute", top: "1rem", right: "1.5rem", zIndex: 10 }}>
-        <SystemStatus health={systemHealth} />
-      </div>
-
-      <Header systemInfo={systemInfo} systemHealth={systemHealth} />
+      <Header 
+        systemInfo={systemInfo} 
+        systemHealth={systemHealth} 
+        systemMode={systemMode}
+        onToggleMode={toggleMode}
+      />
 
       <main className="app-container">
         <div className="main-layout">
@@ -55,6 +62,8 @@ function App() {
               onSelect={setSelectedPlantId}
               loading={loading}
               onRefresh={refreshData}
+              systemMode={systemMode}
+              onRandomize={randomizeTelemetry}
             />
 
             {error && systemInfo && (
@@ -80,11 +89,19 @@ function App() {
                   plantId={selectedPlantId} 
                   plantState={plantState} 
                   loading={loading} 
+                  systemMode={systemMode}
                 />
 
                 <IntelligenceCards 
                   predictions={plantState?.predictions} 
                   loading={loading} 
+                />
+
+                <AlgorithmicActionCard 
+                  decision={plantState?.decision}
+                  currentScenario={simulationScenario}
+                  onScenarioChange={changeScenario}
+                  loading={loading}
                 />
 
                 <SensorMetrics 
