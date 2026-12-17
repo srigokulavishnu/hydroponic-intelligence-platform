@@ -51,6 +51,7 @@ llm_service: LLMService
 decision_engine: DecisionEngine
 current_simulation_scenario: Optional[str] = None
 current_system_mode: str = "demo" # Default to demo so the dashboard works out-of-the-box without Wi-Fi
+_channel_overview_cache: Dict[str, Dict[str, Any]] = {}
 
 @app.on_event("startup")
 async def startup_event():
@@ -157,6 +158,7 @@ def get_simulation_status():
 @app.post("/api/system/simulate")
 def set_simulation_scenario(payload: Dict[str, Any] = Body(...)):
     """Sets or clears active demonstration scenario."""
+    global current_simulation_scenario
     scenario = payload.get("scenario", "nominal")
     valid = ["nominal", "heat_stress", "ph_drift", "nutrient_deficit", "pathogen_outbreak", "hypoxia"]
     if scenario not in valid:
@@ -173,6 +175,31 @@ def get_plants():
         "section_id": "C01",
         "plants": [f"C01_P{i:02d}" for i in range(1, 50)]
     }
+
+@app.get("/api/channel/overview")
+def get_channel_overview(mode: Optional[str] = Query(None), refresh: bool = Query(False)):
+    """
+    Whole-Channel Spatial Digital Twin endpoint (Module 1).
+    Runs cached batch inference across all calibrated cups in Channel C01
+    and computes spatial contagion watch zones around CASE_4 outbreaks.
+    """
+    active_mode = (mode or current_system_mode).lower()
+    active_scenario = current_simulation_scenario or "nominal"
+    cache_key = f"{active_mode}:{active_scenario}"
+
+    if not refresh and cache_key in _channel_overview_cache:
+        return _channel_overview_cache[cache_key]
+
+    try:
+        overview = model_loader.run_channel_overview(
+            mode=active_mode,
+            scenario=current_simulation_scenario
+        )
+        _channel_overview_cache[cache_key] = overview
+        return overview
+    except Exception as e:
+        logging.error(f"Channel overview failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/api/system/mode")
 def get_system_mode():

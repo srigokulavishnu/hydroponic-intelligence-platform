@@ -77,3 +77,10 @@ export const setSimulationScenario = async (scenario) => {
   });
   return handleResponse(res);
 };
+
+export const fetchChannelOverview = async (mode = null, refresh = false) => {
+  let url = `${API_BASE_URL}/api/channel/overview?refresh=${refresh}`;
+  if (mode) url += `&mode=${mode}`;
+  const res = await fetch(url);
+  return handleResponse(res);
+};

@@ -8,7 +8,8 @@ import {
   setSimulationScenario, 
   fetchSimulationStatus,
   fetchSystemMode,
-  setSystemMode
+  setSystemMode,
+  fetchChannelOverview
 } from "../services/api";
 
 export const usePlantData = () => {
@@ -19,6 +20,8 @@ export const usePlantData = () => {
   
   const [plantState, setPlantState] = useState(null);
   const [plantHistory, setPlantHistory] = useState([]);
+  const [channelOverview, setChannelOverview] = useState(null);
+  const [channelLoading, setChannelLoading] = useState(false);
   const [simulationScenario, setSimulationScenarioState] = useState("nominal");
   const [systemMode, setSystemModeState] = useState("demo");
   
@@ -59,6 +62,25 @@ export const usePlantData = () => {
     };
     initialize();
   }, []);
+
+  // Fetch Whole-Channel Spatial Digital Twin overview
+  const loadChannelOverview = useCallback(async (modeOverride = null, refresh = false) => {
+    setChannelLoading(true);
+    try {
+      const activeMode = modeOverride || systemMode;
+      const overview = await fetchChannelOverview(activeMode, refresh);
+      setChannelOverview(overview);
+    } catch (err) {
+      // Non-fatal: keep single-plant view working if overview fails
+      console.warn("Channel overview fetch failed:", err.message);
+    } finally {
+      setChannelLoading(false);
+    }
+  }, [systemMode]);
+
+  useEffect(() => {
+    loadChannelOverview();
+  }, [loadChannelOverview]);
 
   // Fetch Plant Data
   const loadPlantData = useCallback(async (plantId, randomize = false, modeOverride = null) => {
@@ -109,6 +131,7 @@ export const usePlantData = () => {
       setLoading(true);
       const res = await setSystemMode(newMode);
       setSystemModeState(res.mode || newMode);
+      await loadChannelOverview(res.mode || newMode);
       if (selectedPlantId) {
         await loadPlantData(selectedPlantId, false, res.mode || newMode);
       }
@@ -123,6 +146,7 @@ export const usePlantData = () => {
     try {
       const res = await setSimulationScenario(scenario);
       setSimulationScenarioState(res.active_scenario || "nominal");
+      await loadChannelOverview();
       if (selectedPlantId) {
         await loadPlantData(selectedPlantId);
       }
@@ -139,6 +163,9 @@ export const usePlantData = () => {
     setSelectedPlantId,
     plantState,
     plantHistory,
+    channelOverview,
+    channelLoading,
+    refreshChannelOverview: () => loadChannelOverview(null, true),
     simulationScenario,
     changeScenario,
     systemMode,

@@ -189,21 +189,24 @@ def compute_warp_size(pts):
     return warp_w, warp_h
 
 def enhance_image(img):
-    """Enhances clarity and contrast using CLAHE and unsharp masking."""
-    # Convert to LAB space to equalize Lightness without messing up colors
-    lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
+    """Enhances clarity using edge-preserving denoising, balanced CLAHE, and mild sharpening."""
+    # Edge-preserving bilateral filter suppresses RTSP H.264 compression noise without blurring leaf edges
+    denoised = cv2.bilateralFilter(img, d=5, sigmaColor=35, sigmaSpace=35)
+
+    # Convert to LAB space to equalize Lightness gently without shifting leaf colors
+    lab = cv2.cvtColor(denoised, cv2.COLOR_BGR2LAB)
     l, a, b = cv2.split(lab)
-    
-    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+
+    clahe = cv2.createCLAHE(clipLimit=1.5, tileGridSize=(8, 8))
     cl = clahe.apply(l)
-    
+
     limg = cv2.merge((cl, a, b))
     enhanced = cv2.cvtColor(limg, cv2.COLOR_LAB2BGR)
-    
-    # Unsharp mask for sharpness
-    gaussian = cv2.GaussianBlur(enhanced, (0, 0), 2.0)
-    sharpened = cv2.addWeighted(enhanced, 1.5, gaussian, -0.5, 0)
-    
+
+    # Mild unsharp mask (avoids noise amplification on small crops)
+    gaussian = cv2.GaussianBlur(enhanced, (0, 0), 1.5)
+    sharpened = cv2.addWeighted(enhanced, 1.15, gaussian, -0.15, 0)
+
     return sharpened
 
 def warp_channel(frame, pts):

@@ -44,6 +44,7 @@ class ModelLoader:
     def __init__(self):
         self.health_model_path = str(BASE_DIR / "models" / "plant-health-intelligence" / "saved_model" / "best_convnext_tiny.pth")
         self.nutrient_model_path = str(BASE_DIR / "models" / "adaptive-nutrient-intelligence" / "saved_models" / "nutrient_xgboost_stage_aware_baseline.pkl")
+        self.nutrient_json_path = str(BASE_DIR / "models" / "adaptive-nutrient-intelligence" / "outputs" / "nutrient_xgboost_stage_aware_baseline.json")
         
         self.health_model = None
         self.health_classes = []
@@ -111,14 +112,23 @@ class ModelLoader:
         else:
             self.health_model = "UNAVAILABLE"
             
-        # 2. Nutrient Model
+        # 2. Nutrient Model (try .pkl first, fall back to native XGBoost .json)
         if joblib and Path(self.nutrient_model_path).exists():
             try:
                 self.nutrient_model = joblib.load(self.nutrient_model_path)
             except Exception as e:
-                logging.error(f"Failed to load Nutrient model: {e}")
+                logging.warning(f"Failed to load Nutrient .pkl ({e}); trying native XGBoost JSON.")
+                self.nutrient_model = None
+
+        if self.nutrient_model is None and Path(self.nutrient_json_path).exists():
+            try:
+                clf = xgb.XGBClassifier()
+                clf.load_model(self.nutrient_json_path)
+                self.nutrient_model = clf
+            except Exception as e:
+                logging.error(f"Failed to load Nutrient JSON model: {e}")
                 self.nutrient_model = "ERROR"
-        else:
+        elif self.nutrient_model is None:
             self.nutrient_model = "UNAVAILABLE"
 
     def get_model_status(self) -> Dict[str, Any]:
@@ -303,11 +313,53 @@ class ModelLoader:
             "ec": ec_val
         }
 
+    def enhance_plant_image(self, image: Image.Image, min_size: int = 256) -> Image.Image:
+        """
+        Restores clarity on small RTSP plant crops using edge-preserving bilateral
+        denoising, gentle LAB CLAHE, mild sharpening, and Lanczos4 upscaling.
+        """
+        if image is None or not torch:
+            return image
+        try:
+            img_bgr = cv2.cvtColor(np.array(image.convert("RGB")), cv2.COLOR_RGB2BGR)
+            h, w = img_bgr.shape[:2]
+            if min(h, w) < min_size:
+                scale = float(min_size) / float(max(1, min(h, w)))
+                img_bgr = cv2.resize(
+                    img_bgr,
+                    (int(round(w * scale)), int(round(h * scale))),
+                    interpolation=cv2.INTER_LANCZOS4,
+                )
+
+            denoised = cv2.bilateralFilter(img_bgr, d=5, sigmaColor=30, sigmaSpace=30)
+            lab = cv2.cvtColor(denoised, cv2.COLOR_BGR2LAB)
+            l_ch, a_ch, b_ch = cv2.split(lab)
+            clahe = cv2.createCLAHE(clipLimit=1.5, tileGridSize=(8, 8))
+            cl = clahe.apply(l_ch)
+            enhanced = cv2.cvtColor(cv2.merge((cl, a_ch, b_ch)), cv2.COLOR_LAB2BGR)
+
+            gaussian = cv2.GaussianBlur(enhanced, (0, 0), 1.5)
+            sharpened = cv2.addWeighted(enhanced, 1.12, gaussian, -0.12, 0)
+            return Image.fromarray(cv2.cvtColor(sharpened, cv2.COLOR_BGR2RGB))
+        except Exception as e:
+            logging.warning(f"Image enhancement skipped: {e}")
+            return image
+
+    def _score_crop_candidate(self, image: Image.Image) -> tuple:
+        """Returns (has_plant: bool, sharpness: float) to select the cleanest planted crop."""
+        try:
+            growth = self.predict_growth(image)
+            has_plant = bool(growth.get("has_plant", True))
+            gray = cv2.cvtColor(np.array(image.convert("RGB")), cv2.COLOR_RGB2GRAY)
+            sharpness = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+            return (1 if has_plant else 0, round(sharpness, 2))
+        except Exception:
+            return (0, 0.0)
+
     def get_offline_plant_image(self, plant_id: str):
         """
-        Retrieves the offline cropped image for the specified net cup from the dataset captures on disk.
-        Prioritizes the 20260915_111200 capture archive requested for presentation demonstration,
-        with graceful fallback to 20261027_154801.
+        Retrieves the best-quality cropped image for the specified net cup across
+        dataset captures, preferring planted (non-empty) and sharpest frames.
         """
         if not self.validate_plant_id(plant_id):
             return None, "Invalid plant ID"
@@ -318,19 +370,34 @@ class ModelLoader:
             BASE_DIR / "datasets" / "captures" / "20260908_213944" / "plant_crops",
             BASE_DIR / "datasets" / "captures" / "20260908_214710" / "plant_crops",
         ]
+
+        best_candidate = None
+        best_score = (-1, -1.0)
+
         for d in search_dirs:
-            if d.exists():
-                matching_files = sorted(
-                    [f for f in d.iterdir() if f.name.startswith(plant_id) and f.suffix.lower() in [".jpg", ".png", ".jpeg"]],
-                    key=lambda x: ("Copy" in x.name, len(x.name))
-                )
-                if matching_files:
-                    target_file = matching_files[0]
-                    try:
-                        img = Image.open(target_file).convert("RGB")
-                        return img, f"OK (Dataset Archive: {d.parent.name} - {target_file.name})"
-                    except Exception as e:
-                        logging.warning(f"Error opening image {target_file}: {e}")
+            if not d.exists():
+                continue
+            matching_files = sorted(
+                [f for f in d.iterdir() if f.name.startswith(plant_id) and f.suffix.lower() in [".jpg", ".png", ".jpeg"]],
+                key=lambda x: ("Copy" in x.name, len(x.name))
+            )
+            if not matching_files:
+                continue
+            target_file = matching_files[0]
+            try:
+                img = Image.open(target_file).convert("RGB")
+                score = self._score_crop_candidate(img)
+                if score > best_score:
+                    best_score = score
+                    best_candidate = (img, f"OK (Dataset Archive: {d.parent.name} - {target_file.name})")
+                # Fast path: if the primary archive already has a clear planted crop, use it
+                if score[0] == 1 and d == search_dirs[0]:
+                    break
+            except Exception as e:
+                logging.warning(f"Error opening image {target_file}: {e}")
+
+        if best_candidate is not None:
+            return best_candidate
         return None, f"No offline image found for {plant_id}"
 
     def generate_demo_sensor_values(self, scenario: Optional[str] = None, randomize: bool = False) -> Dict[str, Any]:
@@ -485,8 +552,13 @@ class ModelLoader:
             canopy_coverage = round(float(green_pixels) / float(total_pixels), 4) if total_pixels > 0 else 0.0
             canopy_pct = round(canopy_coverage * 100.0, 2)
 
-            # Calibrated phenological stage thresholds
-            if canopy_coverage < 0.12:
+            # Calibrated phenological stage thresholds (reject empty PVC/clay-pebble cups < 1.5%)
+            has_plant = canopy_coverage >= 0.015
+            if not has_plant:
+                stage_label = "EMPTY"
+                stage_code = "G0"
+                confidence = 0.97
+            elif canopy_coverage < 0.12:
                 stage_label = "EARLY"
                 stage_code = "G1"
                 confidence = 0.96
@@ -500,17 +572,17 @@ class ModelLoader:
                 confidence = 0.95
 
             # Empirical biomass proxy (grams)
-            biomass_g = round(canopy_coverage * 120.0, 1)
+            biomass_g = round(canopy_coverage * 120.0, 1) if has_plant else 0.0
 
             return {
                 "label": stage_label,
                 "stage_code": stage_code,
+                "has_plant": has_plant,
                 "confidence": confidence,
                 "canopy_coverage_pct": canopy_pct,
                 "green_pixels": green_pixels,
                 "biomass_g": biomass_g,
                 "status": "OK",
-                
                 "method": "ExG Morphometric Phenotyping"
             }
         except Exception as e:
@@ -638,8 +710,14 @@ class ModelLoader:
         # 1. Growth Stage & Canopy Morphometry Prediction on Image
         growth_pred = self.predict_growth(image)
 
+        # Enhance image for clearer foliar inspection and downstream display
+        if image is not None:
+            image = self.enhance_plant_image(image, min_size=256)
+
         # 2. Plant Health Prediction on Image (ConvNeXt-Tiny)
-        if image:
+        if growth_pred.get("has_plant") is False:
+            health_pred = {"status": "OK", "label": "EMPTY_CUP", "confidence": 0.97, "probabilities": {}}
+        elif image:
             health_pred = self.predict_health(image)
         else:
             health_pred = {"status": "OK", "label": "HEALTHY", "confidence": 0.95, "probabilities": {"HEALTHY": 0.95}}
@@ -683,9 +761,13 @@ class ModelLoader:
         )
 
         overall = "OK"
-        if health_pred["status"] != "OK" or nutrient_pred["status"] not in ("OK", "UNAVAILABLE"):
+        if health_pred["status"] not in ("OK", "UNAVAILABLE") or nutrient_pred["status"] not in ("OK", "UNAVAILABLE"):
             overall = "ERROR"
-        elif nutrient_pred["status"] == "UNAVAILABLE" or growth_pred["status"] == "UNAVAILABLE":
+        elif (
+            health_pred["status"] == "UNAVAILABLE"
+            or nutrient_pred["status"] == "UNAVAILABLE"
+            or growth_pred["status"] == "UNAVAILABLE"
+        ):
             overall = "PARTIAL"
 
         image_url = None
@@ -710,6 +792,129 @@ class ModelLoader:
                 "growth": growth_pred,
                 "nutrient": nutrient_pred
             }
+        }
+
+    def run_channel_overview(self, mode: str = "demo", scenario: Optional[str] = None, contagion_radius_px: float = 185.0) -> Dict[str, Any]:
+        """
+        Runs batch inference across all calibrated net cups in Channel C01
+        for the Spatial Digital Twin map and flags neighbors within a spatial
+        contagion radius of any CASE_4 pathological outbreak.
+        """
+        import base64
+        import math
+        from io import BytesIO
+
+        capture_candidates = [
+            BASE_DIR / "data_collection" / "datasets" / "captures" / "20260915_111200",
+            BASE_DIR / "data_collection" / "datasets" / "captures" / "20261027_154801",
+            BASE_DIR / "datasets" / "captures" / "20260908_213944",
+        ]
+        capture_dir = next((d for d in capture_candidates if (d / "metadata.json").exists()), None)
+        if capture_dir is None:
+            raise FileNotFoundError("No calibrated capture archive with metadata.json found.")
+
+        with open(capture_dir / "metadata.json", "r", encoding="utf-8") as f:
+            metadata = json.load(f)
+
+        channel_img_path = capture_dir / "target_channel.jpg"
+        if not channel_img_path.exists():
+            raise FileNotFoundError(f"Missing target_channel.jpg in {capture_dir}")
+
+        channel_img = Image.open(channel_img_path).convert("RGB")
+        img_w, img_h = channel_img.size
+        buf = BytesIO()
+        channel_img.save(buf, format="JPEG", quality=85)
+        channel_image_url = f"data:image/jpeg;base64,{base64.b64encode(buf.getvalue()).decode('utf-8')}"
+
+        cups = []
+        stage_counts = {"EARLY": 0, "MIDDLE": 0, "LATE": 0}
+        critical_centers = []
+
+        for idx, entry in enumerate(metadata.get("plants", [])):
+            pid = entry.get("plant_id")
+            if not pid:
+                continue
+
+            crop_img, _ = self.get_offline_plant_image(pid)
+            growth_pred = self.predict_growth(crop_img)
+            has_plant = growth_pred.get("has_plant", True)
+            stage_label = growth_pred.get("label", "MIDDLE")
+            if has_plant and stage_label in stage_counts:
+                stage_counts[stage_label] += 1
+
+            if not has_plant:
+                health_pred = {"status": "OK", "label": "EMPTY_CUP", "confidence": 0.97}
+            elif crop_img is not None and not isinstance(self.health_model, str):
+                health_pred = self.predict_health(crop_img)
+            else:
+                health_pred = {"status": "UNAVAILABLE", "label": "HEALTHY", "confidence": 0.95}
+
+            # In pathogen_outbreak simulation, inject Downy Mildew on a central planted cup
+            if has_plant and scenario == "pathogen_outbreak" and (pid == "C01_P18" or (idx == 17 and not any(c["plant_id"] == "C01_P18" for c in cups))):
+                health_pred = {"status": "OK", "label": "downy mildew", "confidence": 0.88}
+
+            h_label = str(health_pred.get("label") or "HEALTHY").upper()
+            h_conf = float(health_pred.get("confidence") or 0.0)
+            is_critical = has_plant and (h_label not in ("HEALTHY", "OPTIMAL", "EMPTY_CUP")) and h_conf >= 0.70
+
+            bbox_warped = entry.get("bbox_warped") or entry.get("bbox") or {"x": 0, "y": 0, "w": 60, "h": 40}
+            center_warped = entry.get("center_warped") or {
+                "x": entry.get("center_x", bbox_warped["x"] + bbox_warped["w"] / 2.0),
+                "y": entry.get("center_y", bbox_warped["y"] + bbox_warped["h"] / 2.0),
+            }
+
+            if is_critical:
+                critical_centers.append((pid, float(center_warped["x"]), float(center_warped["y"])))
+
+            cups.append({
+                "plant_id": pid,
+                "bbox_warped": bbox_warped,
+                "center_warped": center_warped,
+                "health": health_pred,
+                "growth": growth_pred,
+                "has_plant": has_plant,
+                "risk_zone": "EMPTY" if not has_plant else ("CRITICAL" if is_critical else "NORMAL"),
+                "contagion_source": pid if is_critical else None,
+            })
+
+        # Flag planted neighbors within contagion_radius_px of any CRITICAL cup
+        for cup in cups:
+            if cup["risk_zone"] in ("CRITICAL", "EMPTY"):
+                continue
+            cx = float(cup["center_warped"]["x"])
+            cy = float(cup["center_warped"]["y"])
+            for src_pid, sx, sy in critical_centers:
+                dist = math.hypot(cx - sx, cy - sy)
+                if dist <= contagion_radius_px:
+                    cup["risk_zone"] = "WATCH"
+                    cup["contagion_source"] = src_pid
+                    cup["contagion_distance_px"] = round(dist, 1)
+                    break
+
+        critical_count = sum(1 for c in cups if c["risk_zone"] == "CRITICAL")
+        watch_count = sum(1 for c in cups if c["risk_zone"] == "WATCH")
+        empty_count = sum(1 for c in cups if c["risk_zone"] == "EMPTY")
+        healthy_count = len(cups) - critical_count - watch_count - empty_count
+
+        return {
+            "channel_id": metadata.get("channel_id", "C01"),
+            "section_id": metadata.get("section_id", "S01"),
+            "crop": metadata.get("crop", "Palak"),
+            "capture_timestamp": metadata.get("timestamp"),
+            "mode": mode,
+            "simulation_scenario": scenario or "nominal",
+            "contagion_radius_px": contagion_radius_px,
+            "image_size": {"width": img_w, "height": img_h},
+            "channel_image_url": channel_image_url,
+            "summary": {
+                "total_cups": len(cups),
+                "healthy_count": healthy_count,
+                "watch_count": watch_count,
+                "critical_count": critical_count,
+                "empty_count": empty_count,
+                "stage_counts": stage_counts,
+            },
+            "cups": cups,
         }
 
 if __name__ == "__main__":
