@@ -3,6 +3,7 @@ import { usePlantData } from "./hooks/usePlantData";
 import { Header } from "./components/Header";
 import { PlantSelector } from "./components/PlantSelector";
 import { PlantOverview } from "./components/PlantOverview";
+import { ChannelTwinMap } from "./components/ChannelTwinMap";
 import { IntelligenceCards } from "./components/IntelligenceCards";
 import { SensorMetrics } from "./components/SensorMetrics";
 import { AlgorithmicActionCard } from "./components/AlgorithmicActionCard";
@@ -19,6 +20,9 @@ function App() {
     setSelectedPlantId,
     plantState,
     plantHistory,
+    channelOverview,
+    channelLoading,
+    refreshChannelOverview,
     simulationScenario,
     changeScenario,
     systemMode,
@@ -71,6 +75,14 @@ function App() {
                 <p className="text-sm font-medium">{error}</p>
               </div>
             )}
+
+            <ChannelTwinMap
+              channelOverview={channelOverview}
+              selectedPlantId={selectedPlantId}
+              onSelectPlant={setSelectedPlantId}
+              onRefresh={refreshChannelOverview}
+              loading={channelLoading}
+            />
 
             {!selectedPlantId ? (
               <div className="card" style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", minHeight: "400px", borderStyle: "dashed" }}>
